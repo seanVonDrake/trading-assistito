@@ -1,0 +1,77 @@
+// Copia locale dello script Pine su TradingView.
+// Nome su TW: "Strategia Semplice WMA Crossover 40 60" — versione 5.0 del 28.10.2024
+// URL: https://www.tradingview.com/pine/?id=USER%3B0e88f18f053b4ccbbb09f83d0f1d2e90
+// Letto e salvato qui il 3 settembre 2026. La fonte resta TradingView: se lo modifichi lì,
+// questa copia va riallineata.
+
+//@version=5
+strategy("Strategia WMA Crossover con RSI entro 5 Barre e Uscita RSI", overlay=true)
+
+// Input per i periodi delle WMA
+wma_fast_length = input.int(title="Periodo WMA Veloce", defval=40, minval=1)
+wma_slow_length = input.int(title="Periodo WMA Lenta", defval=60, minval=1)
+
+// Input per l'RSI per l'entrata
+rsiPeriod = input.int(title="Periodo RSI", defval=14, minval=1)
+rsiThreshold = input.float(title="Soglia RSI per Entrata Long", defval=50.0, minval=0.0, maxval=100.0, step=0.1)
+
+// Input per il numero massimo di barre dopo il crossover in cui l'RSI può soddisfare la condizione
+max_bars_after_crossover = input.int(title="Numero massimo di barre dopo il crossover per soddisfare l'RSI", defval=5, minval=1)
+
+// **Input per l'RSI per l'uscita**
+rsi_exit_threshold = input.float(title="Soglia RSI per Uscita Long", defval=75.0, minval=0.0, maxval=100.0, step=0.1)
+rsi_exit_bars = input.int(title="Numero di barre con RSI sopra la soglia per Uscita Long", defval=5, minval=1)
+
+// Calcolo delle medie mobili ponderate (WMA)
+wma_fast = ta.wma(close, wma_fast_length)
+wma_slow = ta.wma(close, wma_slow_length)
+
+// Calcolo dell'RSI
+rsiValue = ta.rsi(close, rsiPeriod)
+
+// Plot delle medie mobili per visualizzazione
+// plot(wma_fast, color=color.blue, title="WMA Veloce")
+// plot(wma_slow, color=color.red, title="WMA Lenta")
+
+// Plot dell'RSI per visualizzazione (opzionale)
+// plot(rsiValue, title="RSI", color=color.purple, display=display.none)
+// hline(rsiThreshold, title="Soglia RSI Entrata", color=color.gray, linestyle=hline.style_dashed)
+// hline(rsi_exit_threshold, title="Soglia RSI Uscita", color=color.gray, linestyle=hline.style_dotted)
+
+// Variabile di stato per tracciare il periodo dopo il crossover
+var int bars_since_crossover = na
+
+// **Variabile per tracciare le barre consecutive con RSI sopra la soglia per l'uscita**
+var int rsi_above_threshold_bars = 0
+
+// Gestione del periodo dopo il crossover
+if ta.crossover(wma_fast, wma_slow)
+    bars_since_crossover := 0  // Iniziamo a contare le barre dopo il crossover
+else if not na(bars_since_crossover)
+    bars_since_crossover += 1
+    if bars_since_crossover > max_bars_after_crossover
+        bars_since_crossover := na  // Reset se superiamo il numero massimo di barre
+
+// Condizione per l'entrata long
+longEntryCondition = not na(bars_since_crossover) and rsiValue >= rsiThreshold
+
+// **Gestione delle barre consecutive con RSI sopra la soglia per l'uscita**
+if strategy.position_size > 0
+    if rsiValue > rsi_exit_threshold
+        rsi_above_threshold_bars += 1
+    else
+        rsi_above_threshold_bars := 0
+else
+    rsi_above_threshold_bars := 0
+
+// **Condizione di uscita aggiornata**
+longExitCondition = ta.crossunder(wma_fast, wma_slow) or (rsi_above_threshold_bars > rsi_exit_bars)
+
+// Gestione delle posizioni
+if longEntryCondition and strategy.position_size == 0
+    strategy.entry("Long", strategy.long)
+
+if longExitCondition and strategy.position_size > 0
+    strategy.close("Long")
+    bars_since_crossover := na  // Reset della variabile quando usciamo dalla posizione
+    rsi_above_threshold_bars := 0  // Reset del conteggio delle barre RSI sopra soglia

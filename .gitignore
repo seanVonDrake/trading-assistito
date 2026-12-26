@@ -1,0 +1,14 @@
+# ambienti e cache
+venv/
+.venv/
+__pycache__/
+*.pyc
+cache/
+# dati e segreti: mai nel repo
+*.sqlite
+*.sqlite3
+dati/
+secret/
+.env
+*.token
+*.conf.local
