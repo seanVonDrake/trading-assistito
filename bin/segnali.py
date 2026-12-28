@@ -176,7 +176,9 @@ def posizioni(conto):
 # ------------------------------------------------------------ report
 
 def fmt(v):
-    return "-" if v is None else f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    if v is None:
+        return "-"
+    return f"{v:,.{2 if abs(v) >= 1 else 4}f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def report(conto, esiti, saltati, quando):
