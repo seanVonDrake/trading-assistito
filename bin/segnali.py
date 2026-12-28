@@ -10,7 +10,11 @@ Candele giornaliere da `execute-read` ( solo rotte GET ), liste da `get-my-watch
 da `get-my-positions-and-orders`. La candela del giorno UTC in corso e' incompleta e si scarta.
 Il risultato e' meccanico: non e' una raccomandazione.
 
-    segnali.py [--conto real|demo] [--watchlist NOME ...] [--report FILE] [--cache DIR]
+Le uscite si dividono in due: le nuove, scattate dopo l'ultima barra del giro precedente ( di un altro
+giorno ), e le posizioni gia' oltre un'uscita piu' vecchia. Il punto del giro sta in `--stato`; al
+primo giro, o con `--dal`, conta come nuova solo l'uscita scattata da quella data ( o sull'ultima barra ).
+
+    segnali.py [--conto real|demo] [--watchlist NOME ...] [--report FILE] [--cache DIR] [--dal AAAA-MM-GG]
 """
 import argparse
 import datetime as dt
@@ -181,7 +185,27 @@ def fmt(v):
     return f"{v:,.{2 if abs(v) >= 1 else 4}f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
-def report(conto, esiti, saltati, quando):
+def prima_uscita(e):
+    return min(filter(None, [e["uscita_crossunder"], e["uscita_rsi"]]), default=None)
+
+
+def soglia_nuove(stato_file, oggi):
+    """Ritorna ( soglia, stato da salvare ): nuova e' l'uscita con data > soglia."""
+    stato = json.loads(stato_file.read_text()) if stato_file.exists() else {}
+    if stato.get("giorno") == oggi:          # secondo giro dello stesso giorno: stessa soglia
+        precedente = stato.get("precedente")
+    else:
+        precedente = stato.get("ultima_barra")
+    return precedente, {"giorno": oggi, "precedente": precedente}
+
+
+def motivo(v):
+    return "; ".join(filter(None, [
+        v["e"]["uscita_crossunder"] and f"WMA 40 sotto la 60 il {v['e']['uscita_crossunder']}",
+        v["e"]["uscita_rsi"] and f"RSI sopra 75 per 6 barre, scattata il {v['e']['uscita_rsi']}"]))
+
+
+def report(conto, esiti, saltati, quando, e_nuova, spiega_soglia):
     righe = [f"# Segnali WMA 40/60 + RSI 14 — {quando}", "",
              f"Conto **trading--{conto}**. Candele giornaliere chiuse; ultima barra = giorno prima di oggi UTC.",
              "", RIGA_FISSA, ""]
@@ -202,12 +226,11 @@ def report(conto, esiti, saltati, quando):
             ("ultima barra", lambda v: v["e"]["data"]), ("chiusura", lambda v: fmt(v["e"]["chiusura"])),
             ("RSI", lambda v: fmt(v["e"]["rsi"]))]
     aperte = [v for v in esiti if v.get("aperta_dal")]
-    uscite = [v for v in aperte if v["e"]["uscita_crossunder"] or v["e"]["uscita_rsi"]]
-    tabella("Uscite secondo la regola", uscite, base + [
-        ("aperta dal", lambda v: v["aperta_dal"]),
-        ("motivo", lambda v: "; ".join(filter(None, [
-            v["e"]["uscita_crossunder"] and f"WMA 40 sotto la 60 il {v['e']['uscita_crossunder']}",
-            v["e"]["uscita_rsi"] and f"RSI sopra 75 per 6 barre, scattata il {v['e']['uscita_rsi']}"])))])
+    uscite = [v for v in aperte if prima_uscita(v["e"])]
+    nuove = [v for v in uscite if e_nuova(v)]
+    righe.extend([f"Uscite nuove: {spiega_soglia}.", ""])
+    tabella("Uscite secondo la regola, nuove", nuove, base + [
+        ("aperta dal", lambda v: v["aperta_dal"]), ("motivo", motivo)])
     entrate = [v for v in esiti if v["e"]["entrata"]]
     tabella("Entrate secondo la regola", entrate, base + [
         ("incrocio", lambda v: f"{v['e']['data_cross']} ( barra {v['e']['barre_dal_cross']} di 5 )"),
@@ -216,6 +239,11 @@ def report(conto, esiti, saltati, quando):
     finestra = [v for v in esiti if v["e"]["in_finestra"]]
     tabella("In finestra ( incrocio fatto, RSI sotto 50 )", finestra, base + [
         ("incrocio", lambda v: f"{v['e']['data_cross']} ( barra {v['e']['barre_dal_cross']} di 5 )")])
+    vecchie = sorted((v for v in uscite if v not in nuove), key=lambda v: prima_uscita(v["e"]))
+    righe.append(f"## Posizioni già oltre un'uscita precedente ( {len(vecchie)} )")
+    righe.append("")
+    righe.extend([f"- {v['simbolo']} ( aperta dal {v['aperta_dal']} ): {motivo(v)}" for v in vecchie] or ["nessuna"])
+    righe.append("")
     tabella("Posizioni aperte senza uscita", [v for v in aperte if v not in uscite], base + [
         ("aperta dal", lambda v: v["aperta_dal"]),
         ("barre RSI > 75", lambda v: v["e"]["barre_rsi_alto"])])
@@ -231,6 +259,10 @@ def main():
     ap.add_argument("--watchlist", action="append", default=[], help="nome di una watchlist, ripetibile")
     ap.add_argument("--report", type=pathlib.Path, help="scrive qui il report in markdown")
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path.home() / ".cache" / "trading-assistito" / "candele")
+    ap.add_argument("--stato", type=pathlib.Path,
+                    default=pathlib.Path.home() / ".local" / "state" / "trading-assistito",
+                    help="cartella dove si ricorda l'ultima barra del giro precedente")
+    ap.add_argument("--dal", help="AAAA-MM-GG: conta come nuova ogni uscita da questa data, invece che dal giro prima")
     ap.add_argument("--limite", type=int, help="solo i primi N strumenti ( per le prove )")
     a = ap.parse_args()
 
@@ -263,7 +295,22 @@ def main():
         if dalla_rete:
             time.sleep(PAUSA)
 
-    testo = report(a.conto, esiti, saltati, dt.date.today().isoformat())
+    oggi = dt.date.today().isoformat()
+    stato_file = a.stato / f"segnali-{a.conto}.json"
+    precedente, stato = soglia_nuove(stato_file, oggi)
+    ultima = max((v["e"]["data"] for v in esiti), default=None)
+    if a.dal:
+        spiega, e_nuova = f"scattate dal {a.dal}", lambda v: prima_uscita(v["e"]) >= a.dal
+    elif precedente:
+        spiega, e_nuova = f"scattate dopo il {precedente}, ultima barra del giro prima", \
+            lambda v: prima_uscita(v["e"]) > precedente
+    else:
+        spiega, e_nuova = "primo giro, solo quelle scattate sull'ultima barra", \
+            lambda v: prima_uscita(v["e"]) >= v["e"]["data"]
+    testo = report(a.conto, esiti, saltati, oggi, e_nuova, spiega)
+    if not a.limite and ultima:              # un giro di prova non sposta il punto
+        a.stato.mkdir(parents=True, exist_ok=True)
+        stato_file.write_text(json.dumps({**stato, "ultima_barra": ultima}))
     if a.report:
         a.report.parent.mkdir(parents=True, exist_ok=True)
         a.report.write_text(testo)
