@@ -26,7 +26,7 @@ Ognuno se la fa da sé. Nel repo non ci sono chiavi, ID personali né dati del c
 
 ## Struttura
 
-- `bin/` — `etoro_mcp.py` ( client MCP in sola lettura ) e `registro.py` ( registro SQLite delle posizioni: `aggiorna`, `confronta`, `mostra` ). Il database sta dove dice `--db` o `$TRADING_ASSISTITO_DB`, se no in `./dati/registro.sqlite`.
+- `bin/` — `etoro_mcp.py` ( client MCP in sola lettura ), `segnali.py` ( strategia WMA 40/60 + RSI 14 sulle watchlist del conto e sulle posizioni aperte: entrate e uscite secondo la regola, report in markdown con `--report` ) e `registro.py` ( registro SQLite delle posizioni: `aggiorna`, `confronta`, `mostra` ). Il database sta dove dice `--db` o `$TRADING_ASSISTITO_DB`, se no in `./dati/registro.sqlite`.
 - `archivio/` — il codice dei progetti da cui questo nasce. ⚠ **Si legge, non si lancia**: alcuni
   script chiamano l'API con le chiavi, e `etoro-trading-bot` apre e chiude posizioni. Il dettaglio
   è in `archivio/LEGGIMI.md`.

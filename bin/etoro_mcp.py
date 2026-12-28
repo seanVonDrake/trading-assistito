@@ -17,6 +17,8 @@ LETTURA = {
     "get-my-positions-and-orders",
     "get-my-balances",
     "get-my-trading-history",
+    "get-my-watchlists",
+    "execute-read",  # solo rotte GET, lo garantisce il server
 }
 
 
